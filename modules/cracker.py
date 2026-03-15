@@ -53,6 +53,24 @@ def probar_password_rar(archivo, password):
 def ataque_diccionario(archivo, tipo, wordlist_path):
     """Realiza un ataque de diccionario"""
 
+    # Verificar dependencias para RAR
+    if tipo == "RAR":
+        from .utils import verificar_unrar, instalar_unrar_automatico
+
+        if not verificar_unrar():
+            print(f"{utils.RED}⚠️  'unrar' no está instalado en el sistema{utils.RESET}")
+            respuesta = input(f"{utils.YELLOW}¿Quieres instalarlo automáticamente? (s/n): {utils.RESET}")
+
+            if respuesta.lower() == 's':
+                if not instalar_unrar_automatico():
+                    print(f"{utils.RED}No se pudo instalar automáticamente. Abortando.{utils.RESET}")
+                    return
+            else:
+                print(f"{utils.RED}Abortando. Necesitas unrar para archivos RAR.{utils.RESET}")
+                return
+            
+    """Realiza un ataque de diccionario"""
+
     print(f"\n{utils.YELLOW}Iniciando ataque de diccionario...{utils.RESET}")
     print(f"{utils.CYAN}Archivo: {archivo}{utils.RESET}")
     print(f"{utils.CYAN}Tipo: {tipo}{utils.RESET}")
