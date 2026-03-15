@@ -5,24 +5,23 @@ import os
 import time
 import itertools
 import subprocess
-import tempfile
 import concurrent.futures
 import multiprocessing
 import threading
 from . import utils
 
 # ============================================================
-# VARIABLES GLOBALES (seguras para Windows)
+# VARIABLES GLOBALES
 # ============================================================
 encontrada = threading.Event()
 password_encontrada = None
 lock = threading.Lock()
 
 # ============================================================
-# BUSCAR UNRAR COMO HACKER
+# BUSCAR UNRAR
 # ============================================================
 def find_unrar():
-    """Busca unrar.exe como perro hambriento"""
+    """Busca unrar.exe"""
     posibles = [
         os.path.join(os.getcwd(), 'tools', 'unrar.exe'),
         os.path.join(os.getcwd(), 'unrar.exe'),
@@ -37,7 +36,7 @@ def find_unrar():
     return None
 
 # ============================================================
-# PROBAR RAR - VERSIÓN OPTIMIZADA
+# PROBAR RAR - VERSIÓN CORREGIDA
 # ============================================================
 def probar_password_rar(archivo, password):
     """Prueba una contraseña en un archivo RAR"""
@@ -48,19 +47,34 @@ def probar_password_rar(archivo, password):
 
         cmd = [unrar_path, 'l', '-p' + password, archivo]
 
+        # AUMENTAR TIMEOUT - 1 segundo es muy poco!
         result = subprocess.run(
             cmd,
             capture_output=True,
-            timeout=1,  # Timeout de 1 segundo
+            timeout=3,  # Cambiado de 1 a 3 segundos
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         )
 
+        # DEBUG solo para kk
+        if password == "kk":
+            print(f"\n{utils.YELLOW}🔍 DEBUG - Probando 'kk'...{utils.RESET}")
+            print(f"  Return code: {result.returncode}")
+            print(f"  stdout: {result.stdout[:200]}")
+            print(f"  stderr: {result.stderr[:200]}")
+
         return result.returncode == 0
-    except:
+
+    except subprocess.TimeoutExpired:
+        if password == "kk":
+            print(f"\n{utils.RED}🔍 DEBUG - Timeout con 'kk'{utils.RESET}")
+        return False
+    except Exception as e:
+        if password == "kk":
+            print(f"\n{utils.RED}🔍 DEBUG - Error con 'kk': {e}{utils.RESET}")
         return False
 
 # ============================================================
-# PROBAR ZIP - VERSIÓN OPTIMIZADA
+# PROBAR ZIP
 # ============================================================
 def probar_password_zip(archivo, password):
     """Prueba una contraseña en un archivo ZIP"""
@@ -73,24 +87,26 @@ def probar_password_zip(archivo, password):
         return False
 
 # ============================================================
-# TRABAJADOR - Prueba un lote de passwords
+# TRABAJADOR
 # ============================================================
 def worker_batch(archivo, passwords_batch, tipo):
-    """Prueba un lote de passwords y retorna la encontrada o None"""
+    """Prueba un lote de passwords"""
     global encontrada, password_encontrada
 
     for password in passwords_batch:
-        # Si ya encontramos, salimos
         if encontrada.is_set():
             return None
 
-        # Probar password
+        if password in ["kk", "1234", "admin"]:
+            print(f"\n{utils.MAGENTA}🎯 Probando específica: '{password}'{utils.RESET}")
+
         if tipo == "ZIP":
             resultado = probar_password_zip(archivo, password)
         else:
             resultado = probar_password_rar(archivo, password)
 
         if resultado:
+            print(f"\n{utils.GREEN}{utils.BOLD}🔥 ¡ENCONTRADA! {password}{utils.RESET}")
             with lock:
                 password_encontrada = password
                 encontrada.set()
@@ -102,38 +118,40 @@ def worker_batch(archivo, passwords_batch, tipo):
 # GENERADOR DE PASSWORDS
 # ============================================================
 def generar_passwords(max_length=10):
-    """Genera passwords de forma eficiente"""
+    """Genera passwords"""
     caracteres = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
-    # Primero las más probables (optimización)
-    comunes = ['', '123', '1234', '12345', 'admin', 'password', 'qwerty']
+    comunes = ['', '123', '1234', '12345', 'admin', 'password', 'qwerty', 'kk']
     for p in comunes:
         yield p
 
-    # Luego todas las combinaciones
     for length in range(1, max_length + 1):
         for combo in itertools.product(caracteres, repeat=length):
             yield ''.join(combo)
 
 # ============================================================
-# FUERZA BRUTA - VERSIÓN QUE SÍ FUNCIONA EN WINDOWS
+# FUERZA BRUTA - VERSIÓN CORREGIDA (SIN ANIDAR)
 # ============================================================
 def fuerza_bruta_completa(archivo, tipo, max_length=10):
-    """Versión que SÍ jala en Windows"""
+    """Versión CORREGIDA que SÍ funciona"""
 
     global encontrada, password_encontrada
     encontrada.clear()
     password_encontrada = None
 
-    print(f"\n{utils.RED}{utils.BOLD}🔥 MODO INSANO - OPTIMIZADO PARA WINDOWS 🔥{utils.RESET}")
+    print(f"\n{utils.RED}{utils.BOLD}🔥 MODO DEBUG ACTIVADO 🔥{utils.RESET}")
 
-    if tipo == "RAR" and not find_unrar():
-        print(f"{utils.RED}❌ No hay unrar.exe{utils.RESET}")
-        return
+    # Probar "kk" manualmente
+    print(f"{utils.YELLOW}🔍 Prueba manual de 'kk'...{utils.RESET}")
+    if tipo == "RAR":
+        if probar_password_rar(archivo, "kk"):
+            print(f"{utils.GREEN}✅ 'kk' funciona en prueba manual{utils.RESET}")
+        else:
+            print(f"{utils.RED}❌ 'kk' NO funciona en prueba manual{utils.RESET}")
 
-    # Configuración OPTIMIZADA
-    num_workers = max(1, multiprocessing.cpu_count() - 1)  # Dejar 1 core libre
-    batch_size = 500  # Lotes más grandes para menos overhead
+    # Configuración
+    num_workers = max(1, multiprocessing.cpu_count() - 1)
+    batch_size = 500
 
     print(f"{utils.YELLOW}Usando {num_workers} workers con batches de {batch_size}{utils.RESET}")
 
@@ -144,9 +162,7 @@ def fuerza_bruta_completa(archivo, tipo, max_length=10):
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
         futures = []
 
-        # Llenar cola de trabajo
         while not encontrada.is_set():
-            # Crear batch
             batch = []
             for _ in range(batch_size):
                 try:
@@ -157,13 +173,11 @@ def fuerza_bruta_completa(archivo, tipo, max_length=10):
             if not batch:
                 break
 
-            # Enviar a worker
             future = executor.submit(worker_batch, archivo, batch, tipo)
             futures.append(future)
 
             total_probadas += len(batch)
 
-            # Mostrar progreso CADA segundo
             elapsed = time.time() - inicio_tiempo
             if int(elapsed) > 0:
                 rate = total_probadas / elapsed
@@ -171,17 +185,15 @@ def fuerza_bruta_completa(archivo, tipo, max_length=10):
                       f"Velocidad: {rate:.0f} p/s | "
                       f"Tiempo: {elapsed:.0f}s{utils.RESET}", end='')
 
-            # Limpiar futures completados
             futures = [f for f in futures if not f.done()]
 
-            # Verificar resultados
             for f in futures:
                 if f.done() and f.result():
                     encontrada.set()
                     password_encontrada = f.result()
                     break
 
-    print()  # Nueva línea
+    print()
 
     if password_encontrada:
         tiempo_total = time.time() - inicio_tiempo
