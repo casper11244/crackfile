@@ -100,7 +100,7 @@ def main():
     elif metodo == "2":
         cracker.fuerza_bruta_numeros(ruta_archivo, tipo, 4)
     else:
-        cracker.fuerza_bruta_insana(ruta_archivo, tipo, max_length=10)
+        cracker.fuerza_bruta_completa(ruta_archivo, tipo, max_length=10)
 
 if __name__ == "__main__":
     try:
