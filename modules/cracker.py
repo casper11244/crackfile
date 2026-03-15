@@ -6,246 +6,189 @@ import time
 import itertools
 import subprocess
 import tempfile
-import shutil
+import concurrent.futures
+import multiprocessing
+import threading
 from . import utils
 
 # ============================================================
-# FUNCIÓN PARA RAR - USANDO unrar.exe DIRECTAMENTE
+# VARIABLES GLOBALES (seguras para Windows)
+# ============================================================
+encontrada = threading.Event()
+password_encontrada = None
+lock = threading.Lock()
+
+# ============================================================
+# BUSCAR UNRAR COMO HACKER
+# ============================================================
+def find_unrar():
+    """Busca unrar.exe como perro hambriento"""
+    posibles = [
+        os.path.join(os.getcwd(), 'tools', 'unrar.exe'),
+        os.path.join(os.getcwd(), 'unrar.exe'),
+        'unrar.exe',
+        'C:\\Program Files\\WinRAR\\UnRAR.exe',
+        'C:\\Program Files (x86)\\WinRAR\\UnRAR.exe',
+    ]
+
+    for p in posibles:
+        if os.path.exists(p):
+            return p
+    return None
+
+# ============================================================
+# PROBAR RAR - VERSIÓN OPTIMIZADA
 # ============================================================
 def probar_password_rar(archivo, password):
-    """
-    Prueba una contraseña en un archivo RAR usando unrar.exe
-    """
+    """Prueba una contraseña en un archivo RAR"""
     try:
-        # Buscar unrar.exe en posibles ubicaciones
-        unrar_path = None
-        posibles = [
-            os.path.join(os.getcwd(), 'tools', 'unrar.exe'),
-            os.path.join(os.getcwd(), 'unrar.exe'),
-            'unrar.exe'
-        ]
-
-        # Si estamos en Windows, buscar en Program Files
-        if os.name == 'nt':
-            posibles.append('C:\\Program Files\\WinRAR\\UnRAR.exe')
-            posibles.append('C:\\Program Files (x86)\\WinRAR\\UnRAR.exe')
-
-        for p in posibles:
-            if os.path.exists(p):
-                unrar_path = p
-                break
-
+        unrar_path = find_unrar()
         if not unrar_path:
             return False
 
-        # CAMBIO IMPORTANTE: Usar 'l' (list) en lugar de 't' (test)
-        # 'l' = list contents (lista el contenido, necesita password)
-        cmd = [
-            unrar_path, 'l',           # list contents
-            '-p' + password,            # contraseña
-            archivo
-        ]
+        cmd = [unrar_path, 'l', '-p' + password, archivo]
 
-        # Ejecutar en silencio
         result = subprocess.run(
             cmd,
             capture_output=True,
-            text=True,
-            timeout=10,
+            timeout=1,  # Timeout de 1 segundo
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         )
 
-        # Si el comando funciona (returncode 0), la password es correcta
         return result.returncode == 0
-
-    except subprocess.TimeoutExpired:
-        return False
-    except Exception:
+    except:
         return False
 
 # ============================================================
-# FUNCIÓN PARA ZIP - USANDO pyzipper
+# PROBAR ZIP - VERSIÓN OPTIMIZADA
 # ============================================================
 def probar_password_zip(archivo, password):
-    """
-    Prueba una contraseña en un archivo ZIP
-    """
+    """Prueba una contraseña en un archivo ZIP"""
     try:
         import pyzipper
         with pyzipper.AESZipFile(archivo) as zf:
-            # Intentar listar archivos - si falla, password incorrecta
             zf.namelist()
-            # Intentar extraer un archivo pequeño para verificar
-            zf.extractall(pwd=password.encode('utf-8'), path=tempfile.mkdtemp())
         return True
-    except RuntimeError as e:
-        # Error específico de contraseña incorrecta
-        if "Bad password" in str(e) or "password" in str(e).lower():
-            return False
-        return False
-    except Exception:
-        return False
-
-# ============================================================
-# ATAQUE DE DICCIONARIO
-# ============================================================
-def ataque_diccionario(archivo, tipo, wordlist_path):
-    """Realiza un ataque de diccionario"""
-
-    print(f"\n{utils.YELLOW}Iniciando ataque de diccionario...{utils.RESET}")
-    print(f"{utils.CYAN}Archivo: {archivo}{utils.RESET}")
-    print(f"{utils.CYAN}Tipo: {tipo}{utils.RESET}")
-    print(f"{utils.CYAN}Wordlist: {wordlist_path}{utils.RESET}\n")
-
-    # Verificar que existe la wordlist
-    if not os.path.exists(wordlist_path):
-        print(utils.RED + f"Error: Wordlist '{wordlist_path}' no encontrada." + utils.RESET)
-        return
-
-    # Cargar wordlist
-    try:
-        with open(wordlist_path, 'r', encoding='utf-8', errors='ignore') as f:
-            passwords = [linea.strip() for linea in f if linea.strip()]
-    except Exception as e:
-        print(utils.RED + f"Error al leer wordlist: {e}" + utils.RESET)
-        return
-
-    total = len(passwords)
-    print(utils.GREEN + f"Wordlist cargada: {total} contraseñas" + utils.RESET)
-
-    inicio_tiempo = time.time()
-    encontrada = False
-    contraseña_encontrada = ""
-
-    for i, password in enumerate(passwords, 1):
-        # Mostrar progreso
-        if i % 10 == 0 or i == total:
-            utils.mostrar_progreso(i, total, password, inicio_tiempo)
-
-        # Probar según tipo
-        if tipo == "ZIP":
-            resultado = probar_password_zip(archivo, password)
-        else:
-            resultado = probar_password_rar(archivo, password)
-
-        if resultado:
-            encontrada = True
-            contraseña_encontrada = password
-            break
-
-    print()  # Salto de línea
-
-    if encontrada:
-        tiempo_total = time.time() - inicio_tiempo
-        print(f"\n{utils.GREEN}{utils.BOLD}✓ CONTRASEÑA ENCONTRADA!{utils.RESET}")
-        print(f"{utils.YELLOW}Contraseña: {utils.BOLD}{contraseña_encontrada}{utils.RESET}")
-        print(f"{utils.CYAN}Tiempo: {tiempo_total:.2f} segundos{utils.RESET}")
-        print(f"{utils.CYAN}Intentos: {i}{utils.RESET}")
-    else:
-        print(f"\n{utils.RED}✗ No se encontró la contraseña en la wordlist{utils.RESET}")
-
-# ============================================================
-# FUERZA BRUTA NÚMEROS
-# ============================================================
-def fuerza_bruta_numeros(archivo, tipo, digitos=4):
-    """Ataque de fuerza bruta con números de N dígitos"""
-
-    print(f"\n{utils.YELLOW}Iniciando fuerza bruta numérica ({digitos} dígitos)...{utils.RESET}")
-    print(f"{utils.CYAN}Combinaciones posibles: {10**digitos}{utils.RESET}\n")
-
-    total = 10**digitos
-    inicio_tiempo = time.time()
-    encontrada = False
-    contraseña_encontrada = ""
-
-    for i in range(total):
-        password = str(i).zfill(digitos)
-
-        # Mostrar progreso
-        if i % 100 == 0 or i == total-1:
-            utils.mostrar_progreso(i+1, total, password, inicio_tiempo)
-
-        # Probar según tipo
-        if tipo == "ZIP":
-            resultado = probar_password_zip(archivo, password)
-        else:
-            resultado = probar_password_rar(archivo, password)
-
-        if resultado:
-            encontrada = True
-            contraseña_encontrada = password
-            break
-
-    print()
-
-    if encontrada:
-        tiempo_total = time.time() - inicio_tiempo
-        print(f"\n{utils.GREEN}{utils.BOLD}✓ CONTRASEÑA ENCONTRADA!{utils.RESET}")
-        print(f"{utils.YELLOW}Contraseña: {utils.BOLD}{contraseña_encontrada}{utils.RESET}")
-        print(f"{utils.CYAN}Tiempo: {tiempo_total:.2f} segundos{utils.RESET}")
-        print(f"{utils.CYAN}Intentos: {i+1}{utils.RESET}")
-    else:
-        print(f"\n{utils.RED}✗ No se encontró la contraseña{utils.RESET}")
-
-# ============================================================
-# FUERZA BRUTA COMPLETA
-# ============================================================
-def fuerza_bruta_completa(archivo, tipo):
-    """Ataque de fuerza bruta con letras minúsculas y números"""
-
-    print(f"\n{utils.RED}{utils.BOLD}⚠ ADVERTENCIA: Fuerza bruta completa MUY LENTA ⚠{utils.RESET}")
-    print(f"{utils.YELLOW}Esto puede tomar horas/días dependiendo de la longitud{utils.RESET}")
-
-    try:
-        longitud = int(input(utils.GREEN + "Longitud máxima a probar (recomendado 4-5): " + utils.RESET))
     except:
-        print(utils.RED + "Longitud no válida. Usando 4." + utils.RESET)
-        longitud = 4
+        return False
 
+# ============================================================
+# TRABAJADOR - Prueba un lote de passwords
+# ============================================================
+def worker_batch(archivo, passwords_batch, tipo):
+    """Prueba un lote de passwords y retorna la encontrada o None"""
+    global encontrada, password_encontrada
+
+    for password in passwords_batch:
+        # Si ya encontramos, salimos
+        if encontrada.is_set():
+            return None
+
+        # Probar password
+        if tipo == "ZIP":
+            resultado = probar_password_zip(archivo, password)
+        else:
+            resultado = probar_password_rar(archivo, password)
+
+        if resultado:
+            with lock:
+                password_encontrada = password
+                encontrada.set()
+            return password
+
+    return None
+
+# ============================================================
+# GENERADOR DE PASSWORDS
+# ============================================================
+def generar_passwords(max_length=10):
+    """Genera passwords de forma eficiente"""
     caracteres = 'abcdefghijklmnopqrstuvwxyz0123456789'
-    print(f"{utils.CYAN}Caracteres: {caracteres} ({len(caracteres)} posibles){utils.RESET}")
+
+    # Primero las más probables (optimización)
+    comunes = ['', '123', '1234', '12345', 'admin', 'password', 'qwerty']
+    for p in comunes:
+        yield p
+
+    # Luego todas las combinaciones
+    for length in range(1, max_length + 1):
+        for combo in itertools.product(caracteres, repeat=length):
+            yield ''.join(combo)
+
+# ============================================================
+# FUERZA BRUTA - VERSIÓN QUE SÍ FUNCIONA EN WINDOWS
+# ============================================================
+def fuerza_bruta_completa(archivo, tipo, max_length=10):
+    """Versión que SÍ jala en Windows"""
+
+    global encontrada, password_encontrada
+    encontrada.clear()
+    password_encontrada = None
+
+    print(f"\n{utils.RED}{utils.BOLD}🔥 MODO INSANO - OPTIMIZADO PARA WINDOWS 🔥{utils.RESET}")
+
+    if tipo == "RAR" and not find_unrar():
+        print(f"{utils.RED}❌ No hay unrar.exe{utils.RESET}")
+        return
+
+    # Configuración OPTIMIZADA
+    num_workers = max(1, multiprocessing.cpu_count() - 1)  # Dejar 1 core libre
+    batch_size = 500  # Lotes más grandes para menos overhead
+
+    print(f"{utils.YELLOW}Usando {num_workers} workers con batches de {batch_size}{utils.RESET}")
 
     inicio_tiempo = time.time()
-    encontrada = False
-    contraseña_encontrada = ""
-    intentos = 0
+    total_probadas = 0
+    password_gen = generar_passwords(max_length)
 
-    # Calcular total de combinaciones
-    total_combinaciones = 0
-    for l in range(1, longitud+1):
-        total_combinaciones += len(caracteres)**l
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
+        futures = []
 
-    print(f"{utils.YELLOW}Combinaciones totales: {total_combinaciones}{utils.RESET}\n")
+        # Llenar cola de trabajo
+        while not encontrada.is_set():
+            # Crear batch
+            batch = []
+            for _ in range(batch_size):
+                try:
+                    batch.append(next(password_gen))
+                except StopIteration:
+                    break
 
-    for l in range(1, longitud+1):
-        for combo in itertools.product(caracteres, repeat=l):
-            password = ''.join(combo)
-            intentos += 1
-
-            # Mostrar progreso
-            if intentos % 100 == 0:
-                utils.mostrar_progreso(intentos, total_combinaciones, password, inicio_tiempo)
-
-            # Probar según tipo
-            if tipo == "ZIP":
-                resultado = probar_password_zip(archivo, password)
-            else:
-                resultado = probar_password_rar(archivo, password)
-
-            if resultado:
-                encontrada = True
-                contraseña_encontrada = password
+            if not batch:
                 break
-        if encontrada:
-            break
 
-    print()
+            # Enviar a worker
+            future = executor.submit(worker_batch, archivo, batch, tipo)
+            futures.append(future)
 
-    if encontrada:
+            total_probadas += len(batch)
+
+            # Mostrar progreso CADA segundo
+            elapsed = time.time() - inicio_tiempo
+            if int(elapsed) > 0:
+                rate = total_probadas / elapsed
+                print(f"\r{utils.CYAN}⚡ Probadas: {total_probadas} | "
+                      f"Velocidad: {rate:.0f} p/s | "
+                      f"Tiempo: {elapsed:.0f}s{utils.RESET}", end='')
+
+            # Limpiar futures completados
+            futures = [f for f in futures if not f.done()]
+
+            # Verificar resultados
+            for f in futures:
+                if f.done() and f.result():
+                    encontrada.set()
+                    password_encontrada = f.result()
+                    break
+
+    print()  # Nueva línea
+
+    if password_encontrada:
         tiempo_total = time.time() - inicio_tiempo
-        print(f"\n{utils.GREEN}{utils.BOLD}✓ CONTRASEÑA ENCONTRADA!{utils.RESET}")
-        print(f"{utils.YELLOW}Contraseña: {utils.BOLD}{contraseña_encontrada}{utils.RESET}")
-        print(f"{utils.CYAN}Tiempo: {tiempo_total:.2f} segundos{utils.RESET}")
-        print(f"{utils.CYAN}Intentos: {intentos}{utils.RESET}")
+        print(f"\n{utils.GREEN}{utils.BOLD}🎯 CONTRASEÑA ENCONTRADA!{utils.RESET}")
+        print(f"{utils.YELLOW}Password: {password_encontrada}{utils.RESET}")
+        print(f"{utils.CYAN}Tiempo: {tiempo_total:.2f}s{utils.RESET}")
+        print(f"{utils.CYAN}Intentos: {total_probadas}{utils.RESET}")
+        print(f"{utils.CYAN}Velocidad: {total_probadas/tiempo_total:.0f} p/s{utils.RESET}")
     else:
-        print(f"\n{utils.RED}✗ No se encontró la contraseña{utils.RESET}")
+        print(f"\n{utils.RED}❌ No se encontró{utils.RESET}")
